@@ -583,16 +583,9 @@ public class MainActivity extends SDLActivity{
             if (!sohOtrFile.exists()) {
                 Executors.newSingleThreadExecutor().execute(() -> {
                     try {
-                        try (InputStream in = getAssets().open("soh.o2r");
-                             OutputStream out = new FileOutputStream(sohOtrFile)) {
-                            byte[] buffer = new byte[COPY_BUFFER_SIZE];
-                            int read;
-                            while ((read = in.read(buffer)) != -1) {
-                                out.write(buffer, 0, read);
-                            }
-                        }
+                        copyBundledSohArchive(sohOtrFile);
                     } catch (IOException e) {
-                        // not bundled, nothing to do
+                        Log.e("setupFiles", "Failed to restore bundled soh.o2r", e);
                     }
                     setupLatch.countDown();
                 });
@@ -600,6 +593,45 @@ public class MainActivity extends SDLActivity{
                 setupLatch.countDown();
             }
         }
+    }
+
+    /**
+     * Copies the optional soh.o2r bundled in the APK to {@code dest}. The data is written to a
+     * temporary file and renamed into place so an interrupted or failed copy can never leave a
+     * truncated archive behind (it would otherwise be treated as present and valid forever).
+     *
+     * @return true if the archive was copied, false if it is not bundled in the APK.
+     * @throws IOException if the archive is bundled but could not be copied.
+     */
+    private boolean copyBundledSohArchive(File dest) throws IOException {
+        File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
+        try (InputStream in = getAssets().open("soh.o2r")) {
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+            }
+        } catch (java.io.FileNotFoundException e) {
+            // Not bundled in the APK (AssetManager.open throws FileNotFoundException for a
+            // missing asset); the user must provide their own archive.
+            tmp.delete();
+            return false;
+        } catch (IOException e) {
+            tmp.delete();
+            throw e;
+        }
+
+        if (dest.exists() && !dest.delete()) {
+            tmp.delete();
+            throw new IOException("Failed to replace " + dest.getAbsolutePath());
+        }
+        if (!tmp.renameTo(dest)) {
+            tmp.delete();
+            throw new IOException("Failed to move soh.o2r into place at " + dest.getAbsolutePath());
+        }
+        return true;
     }
 
 
@@ -638,19 +670,13 @@ public class MainActivity extends SDLActivity{
         }
 
         // Copy soh.o2r from internal assets if bundled (optional)
-        try (InputStream assetIn = getAssets().open("soh.o2r")) {
-            File targetOtrFile = new File(targetRootFolder, "soh.o2r");
-            targetOtrFile.delete();
-            try (OutputStream out = new FileOutputStream(targetOtrFile)) {
-                byte[] buffer = new byte[COPY_BUFFER_SIZE];
-                int read;
-                while ((read = assetIn.read(buffer)) != -1) {
-                    out.write(buffer, 0, read);
-                }
+        try {
+            if (copyBundledSohArchive(new File(targetRootFolder, "soh.o2r"))) {
+                runOnUiThread(() -> Toast.makeText(this, "soh.o2r copied", Toast.LENGTH_SHORT).show());
             }
-            runOnUiThread(() -> Toast.makeText(this, "soh.o2r copied", Toast.LENGTH_SHORT).show());
         } catch (IOException e) {
-            // soh.o2r not bundled in APK assets or copy failed; user must provide their own
+            Log.e("setupFiles", "Failed to copy bundled soh.o2r", e);
+            setupFailed = true;
         }
 
         if (setupFailed) {
@@ -734,39 +760,24 @@ public class MainActivity extends SDLActivity{
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode == FILE_PICKER_REQUEST_CODE && resultCode == RESULT_OK && data != null) {
-            // Handle file selection
-            Uri selectedFileUri = data.getData();
-            String fileName = "OOT.z64";
+        if (requestCode == FILE_PICKER_REQUEST_CODE) {
+            Uri selectedFileUri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
+            if (selectedFileUri == null) {
+                // Picker cancelled (or returned nothing). Native code spins until it is told the
+                // dialog is closed, so it must always be notified or the extractor hangs forever.
+                nativeHandleSelectedFile(null);
+                return;
+            }
 
             File destinationDirectory = getTargetRootFolder();
-            File destinationFile = new File(destinationDirectory, fileName);
-
-            if (selectedFileUri != null && ensureTargetRootFolderReady(destinationDirectory)) {
-                destinationFile.delete();
-                try (InputStream in = getContentResolver().openInputStream(selectedFileUri);
-                     OutputStream out = new FileOutputStream(destinationFile)) {
-                    byte[] buffer = new byte[COPY_BUFFER_SIZE];
-                    int bytesRead;
-                    while ((bytesRead = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, bytesRead);
-                    }
-                } catch (IOException e) {
-                    e.printStackTrace();
-                    showSetupFailure("The selected file could not be copied into the SOH folder.");
-                    return;
-                }
-            } else {
+            if (!ensureTargetRootFolderReady(destinationDirectory)) {
+                nativeHandleSelectedFile(null);
                 showStorageAccessFailure();
                 return;
             }
 
-            if (destinationFile.exists() && destinationFile.length() > 0) {
-                nativeHandleSelectedFile(destinationFile.getPath());
-            } else {
-                runOnUiThread(() -> Toast.makeText(this, "Failed to copy ROM file", Toast.LENGTH_LONG).show());
-                nativeHandleSelectedFile(null);
-            }
+            // The ROM is 32-64 MB; copy off the UI thread so slow storage cannot trigger an ANR.
+            Executors.newSingleThreadExecutor().execute(() -> copySelectedRom(selectedFileUri, destinationDirectory));
 
         } else if (requestCode == STORAGE_PERMISSION_REQUEST_CODE) {
             // Handle MANAGE_EXTERNAL_STORAGE result
@@ -793,6 +804,42 @@ public class MainActivity extends SDLActivity{
         }
     }
 
+    private void copySelectedRom(Uri selectedFileUri, File destinationDirectory) {
+        File destinationFile = new File(destinationDirectory, "OOT.z64");
+        File tempFile = new File(destinationDirectory, "OOT.z64.tmp");
+        try (InputStream in = getContentResolver().openInputStream(selectedFileUri)) {
+            if (in == null) {
+                throw new IOException("Unable to open the selected file");
+            }
+            try (OutputStream out = new FileOutputStream(tempFile)) {
+                byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                int bytesRead;
+                while ((bytesRead = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, bytesRead);
+                }
+            }
+            if (destinationFile.exists() && !destinationFile.delete()) {
+                throw new IOException("Unable to replace " + destinationFile.getAbsolutePath());
+            }
+            if (!tempFile.renameTo(destinationFile)) {
+                throw new IOException("Unable to move ROM into place");
+            }
+        } catch (IOException | SecurityException e) {
+            Log.e("setupFiles", "Failed to copy selected ROM", e);
+            tempFile.delete();
+            nativeHandleSelectedFile(null);
+            showSetupFailure("The selected file could not be copied into the SOH folder.");
+            return;
+        }
+
+        if (destinationFile.length() > 0) {
+            nativeHandleSelectedFile(destinationFile.getPath());
+        } else {
+            runOnUiThread(() -> Toast.makeText(this, "Failed to copy ROM file", Toast.LENGTH_LONG).show());
+            nativeHandleSelectedFile(null);
+        }
+    }
+
     public void showAlertDialog(String title, String message, String btn1, String btn2) {
         runOnUiThread(() -> {
             AlertDialog.Builder builder = new AlertDialog.Builder(this)
@@ -815,7 +862,7 @@ public class MainActivity extends SDLActivity{
     public void openFilePicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.setType("*/*");
-        runOnUiThread(() -> startActivityForResult(intent, 0));
+        runOnUiThread(() -> startActivityForResult(intent, FILE_PICKER_REQUEST_CODE));
     }
 
     public void changeDataFolderFromNative() {
@@ -843,7 +890,12 @@ public class MainActivity extends SDLActivity{
                 .setMessage("The app needs file access to create and update the SOH folder. Please grant storage access and try again.")
                 .setCancelable(false)
                 .setPositiveButton("Open Settings", (dialog, which) -> requestStoragePermission())
-                .setNegativeButton("Close", (dialog, which) -> finish())
+                .setNegativeButton("Close", (dialog, which) -> {
+                    // SDLActivity.onDestroy() joins the native thread, which is blocked in
+                    // waitForSetupFromNative(); release it so closing the app cannot hang.
+                    setupLatch.countDown();
+                    finish();
+                })
                 .show());
     }
 
@@ -1430,7 +1482,8 @@ public class MainActivity extends SDLActivity{
     }
 
     public void startRumble(int lowIntensity, int highIntensity) {
-        int amplitude = Math.max(lowIntensity, highIntensity);
+        // VibrationEffect.createOneShot() throws IllegalArgumentException outside 1..255.
+        int amplitude = Math.min(255, Math.max(lowIntensity, highIntensity));
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(id);
             if (device == null) continue;

@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # this line does quite a bit, so let's break it down
 #
 # find soh

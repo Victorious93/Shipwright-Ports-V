@@ -14,12 +14,20 @@ public class AssetCopyUtil {
     public static void copyAssetsToExternal(Context context, String assetsFolderPath, String externalFolderPath) throws IOException {
         AssetManager assetManager = context.getAssets();
         String[] assetFiles = assetManager.list(assetsFolderPath);
+        if (assetFiles == null) {
+            // AssetManager.list() returns null on I/O error rather than throwing.
+            throw new IOException("Failed to list assets: " + assetsFolderPath);
+        }
 
         for (String assetFile : assetFiles) {
             String assetPath = assetsFolderPath + File.separator + assetFile;
             String externalPath = externalFolderPath + File.separator + assetFile;
 
-            if (assetManager.list(assetPath).length > 0) {
+            String[] children = assetManager.list(assetPath);
+            if (children == null) {
+                throw new IOException("Failed to list assets: " + assetPath);
+            }
+            if (children.length > 0) {
                 // It's a directory
                 // Check if the directory exists in the external storage
                 File externalDir = new File(externalPath);

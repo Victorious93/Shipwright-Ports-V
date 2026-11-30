@@ -577,7 +577,17 @@ public class MainActivity extends SDLActivity{
         if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr) {
             showSetupProgressDialog("Preparing Data Folder",
                     "Copying required support files. Please keep Ship of Harkinian open; SD cards may take a few minutes.");
-            Executors.newSingleThreadExecutor().execute(() -> setupFilesInBackground(targetRootFolder));
+            Executors.newSingleThreadExecutor().execute(() -> {
+                try {
+                    setupFilesInBackground(targetRootFolder);
+                } catch (Throwable t) {
+                    // An uncaught exception here would kill this thread silently and leave the
+                    // "Preparing Data Folder" dialog spinning forever with the latch never released.
+                    Log.e("setupFiles", "Unexpected error during setup", t);
+                    dismissSetupProgressDialog();
+                    showSetupFailure("Setup failed unexpectedly: " + t);
+                }
+            });
         } else {
             // No setup needed; but always ensure soh.o2r is present from APK assets
             if (!sohOtrFile.exists()) {

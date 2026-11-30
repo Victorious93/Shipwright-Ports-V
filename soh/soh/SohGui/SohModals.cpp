@@ -18,10 +18,11 @@ static std::atomic<bool> androidDialogOpen{ false };
 static std::function<void()> androidBtn1Callback;
 static std::function<void()> androidBtn2Callback;
 
-extern "C" void JNICALL
-Java_com_dishii_soh_MainActivity_nativeDialogResult(JNIEnv* env, jobject obj, jint result) {
-    if (result == 0 && androidBtn1Callback) androidBtn1Callback();
-    if (result == 1 && androidBtn2Callback) androidBtn2Callback();
+extern "C" void JNICALL Java_com_dishii_soh_MainActivity_nativeDialogResult(JNIEnv* env, jobject obj, jint result) {
+    if (result == 0 && androidBtn1Callback)
+        androidBtn1Callback();
+    if (result == 1 && androidBtn2Callback)
+        androidBtn2Callback();
     androidDialogOpen = false;
 }
 #endif
@@ -101,12 +102,9 @@ void SohModalWindow::RegisterPopup(std::string title, std::string message, std::
     jobject activity = (jobject)SDL_AndroidGetActivity();
     jclass cls = env->GetObjectClass(activity);
     jmethodID m = env->GetMethodID(cls, "showAlertDialog",
-        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
-    env->CallVoidMethod(activity, m,
-        env->NewStringUTF(title.c_str()),
-        env->NewStringUTF(message.c_str()),
-        env->NewStringUTF(button1.c_str()),
-        env->NewStringUTF(button2.c_str()));
+                                   "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    env->CallVoidMethod(activity, m, env->NewStringUTF(title.c_str()), env->NewStringUTF(message.c_str()),
+                        env->NewStringUTF(button1.c_str()), env->NewStringUTF(button2.c_str()));
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
     return;

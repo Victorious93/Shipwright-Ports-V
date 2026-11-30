@@ -445,7 +445,6 @@ void KaleidoScope_DrawItemCycles(PlayState* play) {
     // Draw Nayru's Love/Roc's Feather
     KaleidoScope_DrawItemCycleExtras(play, SLOT_NAYRUS_LOVE, Randomizer_GetSettingValue(RSK_ROCS_FEATHER),
                                      Enhancement_GetPrevNayrusItem(), Enhancement_GetNextNayrusItem());
-
 }
 
 bool IsItemCycling() {
@@ -1257,8 +1256,8 @@ void KaleidoScope_UpdateItemEquip(PlayState* play) {
 
             // If the item is on another button already, swap the two
             uint16_t targetButtonIndex = pauseCtx->equipTargetCBtn + 1;
-            u8 bombArrowCommit =
-                BombArrows_HandleEquipCommit(play, targetButtonIndex, &pauseCtx->equipTargetItem, &pauseCtx->equipTargetSlot);
+            u8 bombArrowCommit = BombArrows_HandleEquipCommit(play, targetButtonIndex, &pauseCtx->equipTargetItem,
+                                                              &pauseCtx->equipTargetSlot);
 
             if (!bombArrowCommit) {
                 for (uint16_t otherSlotIndex = 0; otherSlotIndex < ARRAY_COUNT(gSaveContext.equips.cButtonSlots);

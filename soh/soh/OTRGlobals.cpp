@@ -1572,9 +1572,8 @@ extern "C" void InitOTR(int argc, char* argv[]) {
     ItemTableManager::Instance = new ItemTableManager();
     GameInteractor::Instance = new GameInteractor();
 #ifdef __ANDROID__
-    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerFirstPersonControl>([](Player* player) {
-        sAimingThisFrame = true;
-    });
+    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerFirstPersonControl>(
+        [](Player* player) { sAimingThisFrame = true; });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() {
         if (sAimingThisFrame) {
             sAimingGraceFrames = 15;

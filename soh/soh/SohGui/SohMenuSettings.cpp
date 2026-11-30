@@ -99,8 +99,7 @@ static void SetAndroidTouchFaceButtonLayout(int32_t layout) {
 
     jclass activityClass = env->GetObjectClass(activity);
     if (activityClass != nullptr) {
-        jmethodID method =
-            env->GetMethodID(activityClass, "setTouchFaceButtonLayoutFromNative", "(I)V");
+        jmethodID method = env->GetMethodID(activityClass, "setTouchFaceButtonLayoutFromNative", "(I)V");
         if (method != nullptr) {
             env->CallVoidMethod(activity, method, static_cast<jint>(layout));
         }
@@ -358,8 +357,7 @@ void SohMenu::AddMenuSettings() {
         .Options(CheckboxOptions().Tooltip("Disable the geometry wobble and camera distortion inside Jabu."));
     AddWidget(path, "Menu Scale", WIDGET_CUSTOM).CustomFunction([](WidgetInfo& info) {
         const auto theme = static_cast<Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), Colors::LightBlue));
-        const float resetButtonWidth =
-            ImGui::CalcTextSize(ICON_FA_UNDO).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float resetButtonWidth = ImGui::CalcTextSize(ICON_FA_UNDO).x + ImGui::GetStyle().FramePadding.x * 2.0f;
         const float sliderWidth =
             std::max(120.0f, ImGui::GetContentRegionAvail().x - resetButtonWidth - ImGui::GetStyle().ItemSpacing.x);
 
@@ -379,10 +377,7 @@ void SohMenu::AddMenuSettings() {
 
         ImGui::SameLine();
         if (Button(ICON_FA_UNDO "##ResetMenuScale",
-                   ButtonOptions()
-                       .Tooltip("Reset menu scale to 100%.")
-                       .Size(Sizes::Inline)
-                       .Color(theme))) {
+                   ButtonOptions().Tooltip("Reset menu scale to 100%.").Size(Sizes::Inline).Color(theme))) {
             CVarSetFloat(CVAR_SETTING("ImGuiScale.Value"), defaultImGuiScale);
             Ship::Context::GetInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
         }
@@ -587,8 +582,7 @@ void SohMenu::AddMenuSettings() {
         .CVar(CVAR_SETTING("TouchControls.FaceButtonLayout"))
         .RaceDisable(false)
         .Callback([](WidgetInfo& info) {
-            SetAndroidTouchFaceButtonLayout(
-                CVarGetInteger(CVAR_SETTING("TouchControls.FaceButtonLayout"), 0));
+            SetAndroidTouchFaceButtonLayout(CVarGetInteger(CVAR_SETTING("TouchControls.FaceButtonLayout"), 0));
         })
         .Options(ComboboxOptions()
                      .ComboMap(touchFaceButtonLayoutMap)
@@ -598,8 +592,7 @@ void SohMenu::AddMenuSettings() {
         .CVar(CVAR_SETTING("TouchControls.FloatingLeftStick"))
         .RaceDisable(false)
         .Callback([](WidgetInfo& info) {
-            SetAndroidTouchLeftStickFloating(
-                CVarGetInteger(CVAR_SETTING("TouchControls.FloatingLeftStick"), 1) != 0);
+            SetAndroidTouchLeftStickFloating(CVarGetInteger(CVAR_SETTING("TouchControls.FloatingLeftStick"), 1) != 0);
         })
         .Options(CheckboxOptions().DefaultValue(true).Tooltip(
             "When disabled, the left touch stick stays fixed in the lower-left corner."));
@@ -613,8 +606,7 @@ void SohMenu::AddMenuSettings() {
 
     // Keep Android's persisted overlay state aligned with the native CVars after relaunches.
     SetAndroidTouchFaceButtonLayout(CVarGetInteger(CVAR_SETTING("TouchControls.FaceButtonLayout"), 0));
-    SetAndroidTouchLeftStickFloating(
-        CVarGetInteger(CVAR_SETTING("TouchControls.FloatingLeftStick"), 1) != 0);
+    SetAndroidTouchLeftStickFloating(CVarGetInteger(CVAR_SETTING("TouchControls.FloatingLeftStick"), 1) != 0);
     SetAndroidTouchControlsDisabled(CVarGetInteger(CVAR_SETTING("TouchControls.Disabled"), 0) != 0);
 #endif
 

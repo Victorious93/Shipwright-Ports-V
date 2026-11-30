@@ -29,8 +29,7 @@ static void SetAndroidTouchControlsMenuVisible(bool visible) {
 
     jclass activityClass = env->GetObjectClass(activity);
     if (activityClass != nullptr) {
-        jmethodID method =
-            env->GetMethodID(activityClass, "setTouchControlsMenuVisibleFromNative", "(Z)V");
+        jmethodID method = env->GetMethodID(activityClass, "setTouchControlsMenuVisibleFromNative", "(Z)V");
         if (method != nullptr) {
             env->CallVoidMethod(activity, method, visible ? JNI_TRUE : JNI_FALSE);
         }

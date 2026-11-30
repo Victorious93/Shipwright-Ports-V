@@ -125,7 +125,8 @@ static void openFilePickerFromC(JNIEnv* env, jobject javaObject) {
     env->CallVoidMethod(javaObject, openFilePickerMethod);
 }
 
-extern "C" void JNICALL Java_com_dishii_soh_MainActivity_nativeHandleSelectedFile(JNIEnv* env, jobject obj, jstring filePath) {
+extern "C" void JNICALL Java_com_dishii_soh_MainActivity_nativeHandleSelectedFile(JNIEnv* env, jobject obj,
+                                                                                  jstring filePath) {
     if (filePath == nullptr) {
         fileDialogOpen = false;
         return;

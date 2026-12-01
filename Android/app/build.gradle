@@ -28,11 +28,14 @@ android {
     signingConfigs {
         release {
             def releaseStoreFile = project.findProperty('storeFile')
-            if (releaseStoreFile) {
+            def releaseStorePassword = project.findProperty('storePassword')
+            def releaseKeyAlias = project.findProperty('keyAlias')
+            def releaseKeyPassword = project.findProperty('keyPassword')
+            if (releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword) {
                 storeFile file(releaseStoreFile)
-                storePassword project.findProperty('storePassword')
-                keyAlias project.findProperty('keyAlias')
-                keyPassword project.findProperty('keyPassword')
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
@@ -50,7 +53,9 @@ android {
             minifyEnabled false
             debuggable false
             jniDebuggable false
-            signingConfig signingConfigs.release
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
             externalNativeBuild {
                 cmake {
                     arguments "-DSDL_SHARED=ON", "-DANDROID_STL=c++_static", "-DHAVE_LD_VERSION_SCRIPT=OFF",'-DUSE_OPENGLES=ON', "-DBUILD_REMOTE_CONTROL=1", "-DANDROID_APP_VERSION_NAME=${androidAppVersionName}", "-DSOH_CONFIG_FILENAME=${sohConfigFile}"

@@ -189,9 +189,12 @@ public class AssetCopyUtil {
              OutputStream out = new FileOutputStream(dest)) {
             byte[] buf = new byte[64*1024];
             int len;
-            while ((len = in.read(buf)) > 0) {
+            while ((len = in.read(buf)) != -1) {
                 out.write(buf, 0, len);
             }
+        } catch (IOException e) {
+            dest.delete();
+            throw e;
         }
     }
 

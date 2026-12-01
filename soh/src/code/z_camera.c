@@ -1430,9 +1430,10 @@ s32 SetCameraManual(Camera* camera) {
 
     if ((fabsf(newCamX) >= 15.0f || fabsf(newCamY) >= 15.0f
 #ifdef __ANDROID__
-        || Ship_Mobile_HasTouchCameraInput()
+         || Ship_Mobile_HasTouchCameraInput()
 #endif
-        ) && camera->play->manualCamera == false) {
+             ) &&
+        camera->play->manualCamera == false) {
         camera->play->manualCamera = true;
 
         VecSph eyeAdjustment;

@@ -34,20 +34,25 @@ jobs:
           cp soh/soh.o2r Android/app/src/main/assets/soh.o2r
 
       - name: Decode keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          echo '${{ secrets.ANDROID_KEYSTORE_BASE64 }}' | base64 -d > Android/app/release.jks
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > Android/app/release.jks
 
       - name: Build signed test APK
         env:
           GIT_TAG: test-${{ github.run_number }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd Android && ./gradlew assembleRelease \
             -PsohApplicationId=com.linkzenic.soh.touchcontroltest \
             -PsohConfigFile=shipofharkinian-touchcontroltest.json \
             -PstoreFile=release.jks \
-            -PstorePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }} \
-            -PkeyAlias=${{ secrets.ANDROID_KEY_ALIAS }} \
-            -PkeyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+            -PstorePassword="${ANDROID_KEYSTORE_PASSWORD}" \
+            -PkeyAlias="${ANDROID_KEY_ALIAS}" \
+            -PkeyPassword="${ANDROID_KEY_PASSWORD}"
 
       - name: Prepare APK artifact
         run: |

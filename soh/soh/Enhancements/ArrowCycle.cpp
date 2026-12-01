@@ -28,11 +28,7 @@ static const s16 sMagicArrowCosts[] = { 4, 4, 8 };
 static const s16 PLAYER_IA_BOW_BOMB_ARROW = -1;
 
 static const s16 sArrowCycleOrder[] = {
-    PLAYER_IA_BOW,
-    PLAYER_IA_BOW_BOMB_ARROW,
-    PLAYER_IA_BOW_FIRE,
-    PLAYER_IA_BOW_ICE,
-    PLAYER_IA_BOW_LIGHT,
+    PLAYER_IA_BOW, PLAYER_IA_BOW_BOMB_ARROW, PLAYER_IA_BOW_FIRE, PLAYER_IA_BOW_ICE, PLAYER_IA_BOW_LIGHT,
 };
 
 static bool IsHoldingBow(Player* player) {

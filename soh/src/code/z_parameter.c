@@ -4662,11 +4662,10 @@ void Interface_DrawItemIconTexture(PlayState* play, void* texture, s16 button) {
 
         gDPPipeSync(OVERLAY_DISP++);
         gDPLoadTextureBlock(OVERLAY_DISP++, gItemIcons[ITEM_BOMB], G_IM_FMT_RGBA, G_IM_SIZ_32b, 32, 32, 0,
-                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK,
-                            G_TX_NOLOD, G_TX_NOLOD);
-        gSPWideTextureRectangle(OVERLAY_DISP++, overlayLeft << 2, overlayTop << 2,
-                                (overlayLeft + overlaySize) << 2, (overlayTop + overlaySize) << 2, G_TX_RENDERTILE, 0,
-                                0, overlayStep, overlayStep);
+                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
+                            G_TX_NOLOD);
+        gSPWideTextureRectangle(OVERLAY_DISP++, overlayLeft << 2, overlayTop << 2, (overlayLeft + overlaySize) << 2,
+                                (overlayTop + overlaySize) << 2, G_TX_RENDERTILE, 0, 0, overlayStep, overlayStep);
     }
 
     CLOSE_DISPS(play->state.gfxCtx);

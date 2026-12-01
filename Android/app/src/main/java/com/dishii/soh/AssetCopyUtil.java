@@ -11,57 +11,116 @@ import java.io.OutputStream;
 
 public class AssetCopyUtil {
 
+    /** Receives the running count of asset files copied so the UI can show progress. */
+    public interface ProgressListener {
+        void onFilesCopied(int totalCopied);
+    }
+
+    private static final int ASSET_COPY_BUFFER_SIZE = 64 * 1024;
+    private static final int PROGRESS_REPORT_INTERVAL = 100;
+
     public static void copyAssetsToExternal(Context context, String assetsFolderPath, String externalFolderPath) throws IOException {
-        AssetManager assetManager = context.getAssets();
+        copyAssetsToExternal(context, assetsFolderPath, externalFolderPath, null);
+    }
+
+    public static void copyAssetsToExternal(Context context, String assetsFolderPath, String externalFolderPath,
+                                            ProgressListener listener) throws IOException {
+        int[] counter = new int[1];
+        copyAssetsRecursive(context.getAssets(), assetsFolderPath, externalFolderPath, listener, counter);
+        if (listener != null) {
+            listener.onFilesCopied(counter[0]);
+        }
+    }
+
+    private static void copyAssetsRecursive(AssetManager assetManager, String assetsFolderPath,
+                                            String externalFolderPath, ProgressListener listener,
+                                            int[] counter) throws IOException {
         String[] assetFiles = assetManager.list(assetsFolderPath);
+        if (assetFiles == null) {
+            // AssetManager.list() returns null on I/O error rather than throwing.
+            throw new IOException("Failed to list assets: " + assetsFolderPath);
+        }
 
         for (String assetFile : assetFiles) {
             String assetPath = assetsFolderPath + File.separator + assetFile;
             String externalPath = externalFolderPath + File.separator + assetFile;
+            File externalFile = new File(externalPath);
 
-            if (assetManager.list(assetPath).length > 0) {
-                // It's a directory
-                // Check if the directory exists in the external storage
-                File externalDir = new File(externalPath);
-                if (!externalDir.exists() && !externalDir.mkdirs()) {
-                    throw new IOException("Failed to create asset directory: " + externalDir.getAbsolutePath());
+            // AssetManager.list() is slow, and the bundle has thousands of files. Names with an
+            // extension are almost always files, so try to open them directly and only fall back
+            // to list() when open() reports the entry is not a file (i.e. it is a directory).
+            if (assetFile.indexOf('.') > 0) {
+                if (externalFile.isFile()) {
+                    continue;
                 }
-
-                // Recursively copy contents of the directory
-                copyAssetsToExternal(context, assetPath, externalPath);
-            } else {
-                // It's a file
-                File externalFile = new File(externalPath);
-                if (!externalFile.exists()) {
-                    // Check if the file exists in the external storage
-                    InputStream in = null;
-                    OutputStream out = null;
-
-                    try {
-                        in = assetManager.open(assetPath);
-                        File parentDir = externalFile.getParentFile();
-                        if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs()) {
-                            throw new IOException("Failed to create asset parent directory: " + parentDir.getAbsolutePath());
-                        }
-                        out = new FileOutputStream(externalFile);
-
-                        byte[] buffer = new byte[1024];
-                        int read;
-                        while ((read = in.read(buffer)) != -1) {
-                            out.write(buffer, 0, read);
-                        }
-
-                    } finally {
-                        if (in != null) {
-                            in.close();
-                        }
-                        if (out != null) {
-                            out.close();
-                        }
+                if (!externalFile.isDirectory() && copyAssetFile(assetManager, assetPath, externalFile)) {
+                    counter[0]++;
+                    if (listener != null && counter[0] % PROGRESS_REPORT_INTERVAL == 0) {
+                        listener.onFilesCopied(counter[0]);
                     }
+                    continue;
+                }
+            }
+
+            String[] children = assetManager.list(assetPath);
+            if (children == null) {
+                throw new IOException("Failed to list assets: " + assetPath);
+            }
+            if (children.length > 0) {
+                // It's a directory
+                if (!externalFile.exists() && !externalFile.mkdirs()) {
+                    throw new IOException("Failed to create asset directory: " + externalFile.getAbsolutePath());
+                }
+                copyAssetsRecursive(assetManager, assetPath, externalPath, listener, counter);
+            } else if (!externalFile.exists()) {
+                if (!copyAssetFile(assetManager, assetPath, externalFile)) {
+                    // Cannot be opened as a file and has no children: an empty directory.
+                    if (!externalFile.mkdirs()) {
+                        throw new IOException("Failed to create asset directory: " + externalFile.getAbsolutePath());
+                    }
+                    continue;
+                }
+                counter[0]++;
+                if (listener != null && counter[0] % PROGRESS_REPORT_INTERVAL == 0) {
+                    listener.onFilesCopied(counter[0]);
                 }
             }
         }
+    }
+
+    /**
+     * Copies one asset file.
+     *
+     * @return false if {@code assetPath} cannot be opened as a file (for example it is a directory).
+     */
+    private static boolean copyAssetFile(AssetManager assetManager, String assetPath, File dest) throws IOException {
+        InputStream in;
+        try {
+            in = assetManager.open(assetPath);
+        } catch (java.io.FileNotFoundException e) {
+            return false;
+        }
+
+        try {
+            File parentDir = dest.getParentFile();
+            if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs()) {
+                throw new IOException("Failed to create asset parent directory: " + parentDir.getAbsolutePath());
+            }
+            try (OutputStream out = new FileOutputStream(dest)) {
+                byte[] buffer = new byte[ASSET_COPY_BUFFER_SIZE];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+            }
+        } catch (IOException e) {
+            // Do not leave a truncated file that the exists() check would later treat as complete.
+            dest.delete();
+            throw e;
+        } finally {
+            in.close();
+        }
+        return true;
     }
 
     public static void copyDirectory(File sourceDir, File targetDir) throws IOException {

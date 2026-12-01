@@ -363,9 +363,8 @@ static void CleanupBombArrowButtons() {
 }
 
 static void SpawnBombArrowExplosion(EnArrow* arrow) {
-    EnBom* bomb =
-        (EnBom*)Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_BOM, arrow->actor.world.pos.x,
-                            arrow->actor.world.pos.y, arrow->actor.world.pos.z, 0, 0, 0, BOMB_BODY);
+    EnBom* bomb = (EnBom*)Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_BOM, arrow->actor.world.pos.x,
+                                      arrow->actor.world.pos.y, arrow->actor.world.pos.z, 0, 0, 0, BOMB_BODY);
 
     if (bomb != nullptr) {
         bomb->timer = 0;
@@ -433,12 +432,8 @@ void RegisterBombArrows() {
 
     COND_ID_HOOK(OnActorInit, ACTOR_EN_ARROW, CVAR_BOMB_ARROWS_VALUE, OnBombArrowInit);
     COND_ID_HOOK(OnActorUpdate, ACTOR_EN_ARROW, CVAR_BOMB_ARROWS_VALUE, OnBombArrowUpdate);
-    COND_HOOK(OnGameFrameUpdate, CVAR_BOMB_ARROWS_VALUE, [] {
-        CleanupBombArrowButtons();
-    });
-    COND_HOOK(OnKaleidoUpdate, CVAR_BOMB_ARROWS_VALUE, [] {
-        CleanupBombArrowButtons();
-    });
+    COND_HOOK(OnGameFrameUpdate, CVAR_BOMB_ARROWS_VALUE, [] { CleanupBombArrowButtons(); });
+    COND_HOOK(OnKaleidoUpdate, CVAR_BOMB_ARROWS_VALUE, [] { CleanupBombArrowButtons(); });
 }
 
 static RegisterShipInitFunc initFunc(RegisterBombArrows, { CVAR_BOMB_ARROWS_NAME });

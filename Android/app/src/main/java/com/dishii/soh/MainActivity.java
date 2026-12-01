@@ -2,6 +2,7 @@
 package com.dishii.soh;
 import org.libsdl.app.SDLActivity;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -16,6 +17,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.FileOutputStream;
 import java.io.FileInputStream;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CountDownLatch;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -49,6 +51,7 @@ import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 import java.util.Arrays;
 
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import android.app.AlertDialog;
 
@@ -61,6 +64,8 @@ public class MainActivity extends SDLActivity{
 
     SharedPreferences preferences;
     private static final CountDownLatch setupLatch = new CountDownLatch(1);
+    private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean setupInProgress = new AtomicBoolean(false);
     private volatile boolean mIsAiming = false;
     private static final int COPY_BUFFER_SIZE = 65536;
     private static final int RUMBLE_MAX_DURATION_MS = 5000;
@@ -112,7 +117,8 @@ public class MainActivity extends SDLActivity{
         try {
             setupLatch.await();  // Block until setup is complete
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            Thread.currentThread().interrupt();
+            Log.w("setupFiles", "Setup wait interrupted", e);
         }
     }
 
@@ -136,12 +142,12 @@ public class MainActivity extends SDLActivity{
     private void deleteOutdatedAssets() {
         File targetRootFolder = getTargetRootFolder();
 
+        // Only bundled support files. Never delete user-extracted ROM archives
+        // (oot.o2r / oot-mq.o2r and legacy .otr); a missing or stale marker
+        // (first launch after an upgrade, or a failed marker write) used to
+        // wipe those and force a full re-extract of the user's ROM.
         deleteIfExists(new File(targetRootFolder, "soh.otr"));
-        deleteIfExists(new File(targetRootFolder, "oot.otr"));
-        deleteIfExists(new File(targetRootFolder, "oot-mq.otr"));
         deleteIfExists(new File(targetRootFolder, "soh.o2r"));
-        deleteIfExists(new File(targetRootFolder, "oot.o2r"));
-        deleteIfExists(new File(targetRootFolder, "oot-mq.o2r"));
         deleteRecursiveIfExists(new File(targetRootFolder, "assets"));
         deleteIfExists(getSupportFilesMarkerFile(targetRootFolder));
     }
@@ -325,8 +331,7 @@ public class MainActivity extends SDLActivity{
                 optionButton.setTextColor(Color.BLACK);
                 optionButton.setOnClickListener((view) -> {
                     dialog.dismiss();
-                    Executors.newSingleThreadExecutor()
-                            .execute(() -> applyDataRootSelection(option.folder, restartRequired));
+                    backgroundExecutor.execute(() -> applyDataRootSelection(option.folder, restartRequired));
                 });
                 layout.addView(optionButton);
             }
@@ -351,13 +356,16 @@ public class MainActivity extends SDLActivity{
 
         boolean willMigrateData = shouldMigrateExistingRoot(previousRoot, targetRootFolder) ||
                 shouldMigrateExistingRoot(getDefaultDataRootFolder(), targetRootFolder);
-        if (willMigrateData) {
-            showDataRootMigrationDialog();
-        }
-        migrateExistingRootIfNeeded(previousRoot, targetRootFolder);
-        migrateExistingRootIfNeeded(getDefaultDataRootFolder(), targetRootFolder);
-        if (willMigrateData) {
-            dismissDataRootMigrationDialog();
+        try {
+            if (willMigrateData) {
+                showDataRootMigrationDialog();
+            }
+            migrateExistingRootIfNeeded(previousRoot, targetRootFolder);
+            migrateExistingRootIfNeeded(getDefaultDataRootFolder(), targetRootFolder);
+        } finally {
+            if (willMigrateData) {
+                dismissDataRootMigrationDialog();
+            }
         }
 
         if (restartRequired) {
@@ -504,15 +512,26 @@ public class MainActivity extends SDLActivity{
     }
 
     private static final int STORAGE_PERMISSION_REQUEST_CODE = 2296;
-    private static final int FILE_PICKER_REQUEST_CODE = 0;
+    private static final int FILE_PICKER_REQUEST_CODE = 2297;
 
     private void requestStoragePermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Android 11+ → MANAGE_EXTERNAL_STORAGE
             if (!Environment.isExternalStorageManager()) {
-                Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-                intent.setData(Uri.parse("package:" + getPackageName()));
-                startActivityForResult(intent, STORAGE_PERMISSION_REQUEST_CODE);
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivityForResult(intent, STORAGE_PERMISSION_REQUEST_CODE);
+                } catch (ActivityNotFoundException e) {
+                    Log.w("setupFiles", "Per-app all-files settings screen unavailable", e);
+                    try {
+                        startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                                STORAGE_PERMISSION_REQUEST_CODE);
+                    } catch (ActivityNotFoundException e2) {
+                        Log.e("setupFiles", "All-files access settings unavailable", e2);
+                        showStorageAccessFailure();
+                    }
+                }
             } else {
                 beginSetupOrChooseDataRoot();
             }
@@ -586,10 +605,15 @@ public class MainActivity extends SDLActivity{
         boolean isMissingAssets = !assetsFolder.exists() || assetsFolder.listFiles() == null || assetsFolder.listFiles().length == 0;
         boolean isMissingSohOtr = !sohOtrFile.exists() && !sohOtrFileLegacy.exists() && !ootO2rFile.exists() && !ootMqO2rFile.exists();
 
+        if (!setupInProgress.compareAndSet(false, true)) {
+            Log.w("setupFiles", "Setup already in progress; ignoring duplicate request");
+            return;
+        }
+
         if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr) {
             showSetupProgressDialog("Preparing Data Folder",
                     "Copying required support files. Please keep Ship of Harkinian open; SD cards may take a few minutes.");
-            Executors.newSingleThreadExecutor().execute(() -> {
+            backgroundExecutor.execute(() -> {
                 try {
                     setupFilesInBackground(targetRootFolder);
                 } catch (Throwable t) {
@@ -598,20 +622,25 @@ public class MainActivity extends SDLActivity{
                     Log.e("setupFiles", "Unexpected error during setup", t);
                     dismissSetupProgressDialog();
                     showSetupFailure("Setup failed unexpectedly: " + t);
+                } finally {
+                    setupInProgress.set(false);
                 }
             });
         } else {
             // No setup needed; but always ensure soh.o2r is present from APK assets
             if (!sohOtrFile.exists()) {
-                Executors.newSingleThreadExecutor().execute(() -> {
+                backgroundExecutor.execute(() -> {
                     try {
                         copyBundledSohArchive(sohOtrFile);
                     } catch (IOException e) {
                         Log.e("setupFiles", "Failed to restore bundled soh.o2r", e);
+                    } finally {
+                        setupInProgress.set(false);
+                        setupLatch.countDown();
                     }
-                    setupLatch.countDown();
                 });
             } else {
+                setupInProgress.set(false);
                 setupLatch.countDown();
             }
         }
@@ -766,12 +795,31 @@ public class MainActivity extends SDLActivity{
 
     private void showSetupFailure(String message) {
         setupLatch.countDown();
-        runOnUiThread(() -> new AlertDialog.Builder(this)
-                .setTitle("Setup Failed")
-                .setMessage(message)
-                .setCancelable(false)
-                .setPositiveButton("Close", (dialog, which) -> finish())
-                .show());
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Setup Failed")
+                    .setMessage(message)
+                    .setCancelable(false)
+                    .setPositiveButton("Close", (dialog, which) -> finish())
+                    .show();
+        });
+    }
+
+    private void showRomCopyFailure(String message) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Could Not Use Selected File")
+                    .setMessage(message)
+                    .setCancelable(true)
+                    .setPositiveButton("OK", null)
+                    .show();
+        });
     }
 
 
@@ -801,7 +849,7 @@ public class MainActivity extends SDLActivity{
             }
 
             // The ROM is 32-64 MB; copy off the UI thread so slow storage cannot trigger an ANR.
-            Executors.newSingleThreadExecutor().execute(() -> copySelectedRom(selectedFileUri, destinationDirectory));
+            backgroundExecutor.execute(() -> copySelectedRom(selectedFileUri, destinationDirectory));
 
         } else if (requestCode == STORAGE_PERMISSION_REQUEST_CODE) {
             // Handle MANAGE_EXTERNAL_STORAGE result
@@ -851,16 +899,23 @@ public class MainActivity extends SDLActivity{
         } catch (IOException | SecurityException e) {
             Log.e("setupFiles", "Failed to copy selected ROM", e);
             tempFile.delete();
+            if (destinationFile.exists() && destinationFile.length() == 0) {
+                destinationFile.delete();
+            }
             nativeHandleSelectedFile(null);
-            showSetupFailure("The selected file could not be copied into the SOH folder.");
+            // Do not call showSetupFailure(): that closes the whole app and is meant for
+            // first-run support-file setup, not a later ROM-picker failure.
+            showRomCopyFailure("The selected file could not be copied into the SOH folder.");
             return;
         }
 
         if (destinationFile.length() > 0) {
             nativeHandleSelectedFile(destinationFile.getPath());
         } else {
-            runOnUiThread(() -> Toast.makeText(this, "Failed to copy ROM file", Toast.LENGTH_LONG).show());
+            destinationFile.delete();
+            tempFile.delete();
             nativeHandleSelectedFile(null);
+            showRomCopyFailure("The selected file was empty and was not used.");
         }
     }
 
@@ -885,8 +940,22 @@ public class MainActivity extends SDLActivity{
 
     public void openFilePicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        runOnUiThread(() -> startActivityForResult(intent, FILE_PICKER_REQUEST_CODE));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                nativeHandleSelectedFile(null);
+                return;
+            }
+            try {
+                startActivityForResult(intent, FILE_PICKER_REQUEST_CODE);
+            } catch (ActivityNotFoundException e) {
+                Log.e("setupFiles", "No document picker available", e);
+                nativeHandleSelectedFile(null);
+                showRomCopyFailure("No file picker is available on this device.");
+            }
+        });
     }
 
     public void changeDataFolderFromNative() {
@@ -949,6 +1018,15 @@ public class MainActivity extends SDLActivity{
         super.onPause();
         setItemButtonHeld(false);
         mIsAiming = false;
+    }
+
+    @Override
+    protected void onDestroy() {
+        // If the activity is torn down mid-setup, release the native waiter before
+        // SDLActivity.onDestroy() joins that thread, then stop leftover work.
+        setupLatch.countDown();
+        backgroundExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     @Override
@@ -1225,7 +1303,7 @@ public class MainActivity extends SDLActivity{
         button.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                switch (event.getAction()) {
+                switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         setButton(buttonNum, true);
                         if (navDir >= 0) nativeMenuNavKey(navDir, true);
@@ -1251,7 +1329,7 @@ public class MainActivity extends SDLActivity{
         button.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                switch (event.getAction()) {
+                switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         setButton(dpadButton, true);
                         nativeMenuNavKey(dpadButton - ControllerButtons.BUTTON_DPAD_UP, true);
@@ -1305,10 +1383,18 @@ public class MainActivity extends SDLActivity{
             }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    if (leftStickPointerId != MotionEvent.INVALID_POINTER_ID) {
+                        return true;
+                    }
+                    int pointerIndex = event.getActionIndex();
+                    leftStickPointerId = event.getPointerId(pointerIndex);
                     boolean floating = preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true);
+                    float touchX = event.getX(pointerIndex);
+                    float touchY = event.getY(pointerIndex);
                     if (floating) {
-                        leftStickStartX = event.getX();
-                        leftStickStartY = event.getY();
+                        leftStickStartX = touchX;
+                        leftStickStartY = touchY;
                         leftJoystick.setX(leftStickStartX - leftJoystick.getWidth() / 2.0f);
                         leftJoystick.setY(leftStickStartY - leftJoystick.getHeight() / 2.0f);
                     } else {
@@ -1319,9 +1405,14 @@ public class MainActivity extends SDLActivity{
                     leftJoystickKnob.setY(leftJoystick.getHeight() / 2.0f - leftJoystickKnob.getHeight() / 2.0f);
                     leftJoystick.setVisibility(View.VISIBLE);
                     return true;
-                case MotionEvent.ACTION_MOVE:
-                    float deltaX = event.getX() - leftStickStartX;
-                    float deltaY = event.getY() - leftStickStartY;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    int pointerIndex = event.findPointerIndex(leftStickPointerId);
+                    if (pointerIndex < 0) {
+                        return true;
+                    }
+                    float deltaX = event.getX(pointerIndex) - leftStickStartX;
+                    float deltaY = event.getY(pointerIndex) - leftStickStartY;
                     float distance = (float) Math.sqrt(deltaX * deltaX + deltaY * deltaY);
                     if (distance > maxRadius && distance > 0.0f) {
                         float scale = maxRadius / distance;
@@ -1335,13 +1426,15 @@ public class MainActivity extends SDLActivity{
                     setAxis(ControllerButtons.AXIS_LX, (short) (deltaX / maxRadius * Short.MAX_VALUE));
                     setAxis(ControllerButtons.AXIS_LY, (short) (deltaY / maxRadius * Short.MAX_VALUE));
                     return true;
+                }
+                case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    setAxis(ControllerButtons.AXIS_LX, (short) 0);
-                    setAxis(ControllerButtons.AXIS_LY, (short) 0);
-                    if (preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true)) {
-                        leftJoystick.setVisibility(View.INVISIBLE);
+                    if (event.getPointerId(event.getActionIndex()) == leftStickPointerId) {
+                        resetLeftStick();
                     }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    resetLeftStick();
                     return true;
                 default:
                     return true;
@@ -1353,7 +1446,18 @@ public class MainActivity extends SDLActivity{
         leftStickPointerId = MotionEvent.INVALID_POINTER_ID;
         setAxis(ControllerButtons.AXIS_LX, (short) 0);
         setAxis(ControllerButtons.AXIS_LY, (short) 0);
-        leftJoystick.setVisibility(View.INVISIBLE);
+        if (leftJoystick == null) {
+            return;
+        }
+        if (preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true)) {
+            leftJoystick.setVisibility(View.INVISIBLE);
+        } else {
+            leftJoystick.setVisibility(View.VISIBLE);
+            if (leftJoystickKnob != null && leftJoystick.getWidth() > 0) {
+                leftJoystickKnob.setX(leftJoystick.getWidth() / 2.0f - leftJoystickKnob.getWidth() / 2.0f);
+                leftJoystickKnob.setY(leftJoystick.getHeight() / 2.0f - leftJoystickKnob.getHeight() / 2.0f);
+            }
+        }
     }
 
     private void resetRightTouch() {

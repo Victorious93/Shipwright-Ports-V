@@ -80,6 +80,7 @@ public class MainActivity extends SDLActivity{
     private static final String SUPPORT_FILES_VERSION = "soh-android-support-1";
     private AlertDialog dataRootMigrationDialog;
     private AlertDialog setupProgressDialog;
+    private volatile TextView setupProgressMessage;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -429,6 +430,7 @@ public class MainActivity extends SDLActivity{
             message.setText(text);
             message.setTextColor(Color.BLACK);
             layout.addView(message);
+            setupProgressMessage = message;
 
             setupProgressDialog = new AlertDialog.Builder(this)
                     .setTitle(title)
@@ -445,6 +447,16 @@ public class MainActivity extends SDLActivity{
                 setupProgressDialog.dismiss();
             }
             setupProgressDialog = null;
+            setupProgressMessage = null;
+        });
+    }
+
+    private void updateSetupProgress(String text) {
+        runOnUiThread(() -> {
+            TextView message = setupProgressMessage;
+            if (message != null) {
+                message.setText(text);
+            }
         });
     }
 
@@ -671,7 +683,9 @@ public class MainActivity extends SDLActivity{
             if (!targetAssetsDir.exists() && !targetAssetsDir.mkdirs()) {
                 throw new IOException("Failed to create assets folder: " + targetAssetsDir.getAbsolutePath());
             }
-            AssetCopyUtil.copyAssetsToExternal(this, "assets", targetAssetsDir.getAbsolutePath());
+            AssetCopyUtil.copyAssetsToExternal(this, "assets", targetAssetsDir.getAbsolutePath(),
+                    copied -> updateSetupProgress("Copying required support files (" + copied
+                            + " files copied so far). Please keep Ship of Harkinian open; SD cards may take a few minutes."));
             runOnUiThread(() -> Toast.makeText(this, "Assets copied", Toast.LENGTH_SHORT).show());
         } catch (IOException e) {
             e.printStackTrace();

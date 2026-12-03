@@ -57,6 +57,10 @@
 #include <SDL2/SDL_scancode.h>
 #endif
 
+#ifdef __ANDROID__
+#include <SDL2/SDL_system.h>
+#endif
+
 #ifdef __SWITCH__
 #include <port/switch/SwitchImpl.h>
 #elif defined(__WIIU__)
@@ -440,7 +444,15 @@ void OTRGlobals::RunExtract(int argc, char* argv[]) {
     bool generatedIsMQ = false;
     std::atomic<size_t> extractCount = 0, totalExtract = 0;
 
+#ifdef __ANDROID__
+    // MainActivity copies the extractor support files to app-internal storage
+    // (<files dir>/support/assets): shared storage is far too slow for thousands of small files.
+    const char* internalStoragePath = SDL_AndroidGetInternalStoragePath();
+    std::string installPath = internalStoragePath != nullptr ? std::string(internalStoragePath) + "/support"
+                                                             : Ship::Context::GetAppBundlePath();
+#else
     std::string installPath = Ship::Context::GetAppBundlePath();
+#endif
     std::string dataPath = Ship::Context::GetAppDirectoryPath(appShortName);
     std::string file;
 

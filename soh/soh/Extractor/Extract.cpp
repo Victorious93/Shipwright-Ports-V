@@ -676,7 +676,10 @@ const char* Extractor::GetZapdVerStr() const {
 
 std::string Extractor::Mkdtemp() {
 #ifdef __ANDROID__
-    std::string temp_dir = SDL_AndroidGetExternalStoragePath();
+    // Use app-internal storage: the support files are copied into this folder before
+    // extraction, which is very slow on shared/external storage.
+    const char* internalStoragePath = SDL_AndroidGetInternalStoragePath();
+    std::string temp_dir = internalStoragePath != nullptr ? internalStoragePath : SDL_AndroidGetExternalStoragePath();
 #else
     std::string temp_dir = std::filesystem::temp_directory_path().string();
 #endif

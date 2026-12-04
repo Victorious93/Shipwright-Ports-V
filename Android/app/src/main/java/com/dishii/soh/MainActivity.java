@@ -43,7 +43,6 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.graphics.Rect;
-import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -81,8 +80,12 @@ public class MainActivity extends SDLActivity{
     private static final int TOUCH_FACE_BUTTON_LAYOUT_BAYX = 1;
     private static final int TOUCH_FACE_BUTTON_LAYOUT_GAMECUBE = 2;
     private static final String SUPPORT_FILES_VERSION_MARKER = ".android_support_files_version";
-    // Bump this only when bundled Android support assets or archive layout changes.
-    private static final String SUPPORT_FILES_VERSION = "soh-android-support-1";
+    // Bump this when the bundled Android support assets or their on-disk layout change.
+    // The APK's install time is appended at runtime, so every app update refreshes the files.
+    private static final String SUPPORT_FILES_VERSION = "soh-android-support-2";
+    // Extractor support files live in app-internal storage under this folder. Native code reads
+    // them from SDL_AndroidGetInternalStoragePath() + "/support" (see OTRGlobals.cpp).
+    private static final String SUPPORT_DIR_NAME = "support";
     private AlertDialog dataRootMigrationDialog;
     private AlertDialog setupProgressDialog;
     private volatile TextView setupProgressMessage;
@@ -142,45 +145,96 @@ public class MainActivity extends SDLActivity{
     private void deleteOutdatedAssets() {
         File targetRootFolder = getTargetRootFolder();
 
-        // Only bundled support files. Never delete user-extracted ROM archives
-        // (oot.o2r / oot-mq.o2r and legacy .otr); a missing or stale marker
-        // (first launch after an upgrade, or a failed marker write) used to
-        // wipe those and force a full re-extract of the user's ROM.
+        // Only cheap, single-file cleanup runs here (this is on the UI thread). Never delete
+        // user-extracted ROM archives (oot.o2r / oot-mq.o2r). The bundled soh.o2r is
+        // overwritten by the full setup that follows, and the support files themselves live
+        // in internal storage and are rebuilt by refreshSupportFiles().
+        //
+        // Older builds kept ~7,700 extractor files in <data root>/assets and wiped that folder
+        // here on the UI thread whenever the marker was missing, so an interrupted first-run
+        // copy restarted from zero on every launch. That folder is no longer used.
         deleteIfExists(new File(targetRootFolder, "soh.otr"));
-        deleteIfExists(new File(targetRootFolder, "soh.o2r"));
-        deleteRecursiveIfExists(new File(targetRootFolder, "assets"));
-        deleteIfExists(getSupportFilesMarkerFile(targetRootFolder));
+        deleteIfExists(new File(targetRootFolder, SUPPORT_FILES_VERSION_MARKER));
     }
 
-    private File getSupportFilesMarkerFile(File targetRootFolder) {
-        return new File(targetRootFolder, SUPPORT_FILES_VERSION_MARKER);
+    private File getSupportRootFolder() {
+        return new File(getFilesDir(), SUPPORT_DIR_NAME);
+    }
+
+    private File getSupportFilesMarkerFile(File supportRootFolder) {
+        return new File(supportRootFolder, SUPPORT_FILES_VERSION_MARKER);
+    }
+
+    private String getExpectedSupportFilesVersion() {
+        long installTime = 0;
+        try {
+            installTime = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            Log.w("setupFiles", "Unable to read package install time", e);
+        }
+        return SUPPORT_FILES_VERSION + ":" + BuildConfig.VERSION_CODE + ":" + installTime;
     }
 
     private boolean isSupportFilesMarkerCurrent() {
-        File markerFile = getSupportFilesMarkerFile(getTargetRootFolder());
-        if (!markerFile.exists()) {
+        File markerFile = getSupportFilesMarkerFile(getSupportRootFolder());
+        if (!markerFile.isFile()) {
             return false;
         }
 
         try (InputStream in = new FileInputStream(markerFile)) {
-            byte[] buffer = new byte[(int) markerFile.length()];
+            byte[] buffer = new byte[(int) Math.min(markerFile.length(), 4096)];
             int read = in.read(buffer);
             if (read <= 0) {
                 return false;
             }
             String markerVersion = new String(buffer, 0, read).trim();
-            return markerVersion.equals(SUPPORT_FILES_VERSION);
+            return markerVersion.equals(getExpectedSupportFilesVersion()) &&
+                    new File(getSupportRootFolder(), "assets/extractor").isDirectory();
         } catch (IOException e) {
             Log.w("setupFiles", "Unable to read support files marker", e);
             return false;
         }
     }
 
-    private void writeSupportFilesMarker(File targetRootFolder) throws IOException {
-        File markerFile = getSupportFilesMarkerFile(targetRootFolder);
+    private void writeSupportFilesMarker(File supportRootFolder) throws IOException {
+        File markerFile = getSupportFilesMarkerFile(supportRootFolder);
         try (OutputStream out = new FileOutputStream(markerFile)) {
-            out.write(SUPPORT_FILES_VERSION.getBytes());
+            out.write(getExpectedSupportFilesVersion().getBytes());
         }
+    }
+
+    /**
+     * Rebuilds the extractor support files in app-internal storage. Files are copied into a
+     * staging folder that is renamed into place only once complete, so an interrupted copy
+     * (app closed, process killed) never leaves a partial or truncated set behind.
+     */
+    private void refreshSupportFiles() throws IOException {
+        File supportRoot = getSupportRootFolder();
+        File staging = new File(getFilesDir(), SUPPORT_DIR_NAME + ".tmp");
+        File stale = new File(getFilesDir(), SUPPORT_DIR_NAME + ".old");
+
+        deleteRecursiveIfExists(staging);
+        deleteRecursiveIfExists(stale);
+        if (!staging.mkdirs()) {
+            throw new IOException("Failed to create " + staging.getAbsolutePath());
+        }
+
+        File stagingAssets = new File(staging, "assets");
+        if (!stagingAssets.mkdirs()) {
+            throw new IOException("Failed to create " + stagingAssets.getAbsolutePath());
+        }
+        AssetCopyUtil.copyAssetsToExternal(this, "assets", stagingAssets.getAbsolutePath(),
+                copied -> updateSetupProgress("Copying support files (" + copied + " copied so far)..."));
+        writeSupportFilesMarker(staging);
+
+        if (supportRoot.exists() && !supportRoot.renameTo(stale)) {
+            throw new IOException("Failed to move old support files aside");
+        }
+        if (!staging.renameTo(supportRoot)) {
+            throw new IOException("Failed to move support files into place");
+        }
+        deleteRecursiveIfExists(stale);
+        Log.i("setupFiles", "Support files ready at " + supportRoot.getAbsolutePath());
     }
 
     private void deleteIfExists(File file) {
@@ -314,7 +368,6 @@ public class MainActivity extends SDLActivity{
 
             TextView message = new TextView(this);
             message.setText("Choose where Ship of Harkinian stores saves, mods, settings, and support files.");
-            message.setTextColor(Color.BLACK);
             layout.addView(message);
 
             AlertDialog dialog = new AlertDialog.Builder(this)
@@ -328,7 +381,6 @@ public class MainActivity extends SDLActivity{
                 Button optionButton = new Button(this);
                 optionButton.setAllCaps(false);
                 optionButton.setText(option.label);
-                optionButton.setTextColor(Color.BLACK);
                 optionButton.setOnClickListener((view) -> {
                     dialog.dismiss();
                     backgroundExecutor.execute(() -> applyDataRootSelection(option.folder, restartRequired));
@@ -398,7 +450,6 @@ public class MainActivity extends SDLActivity{
 
             TextView message = new TextView(this);
             message.setText("Copying saves, mods, settings, and support files. This may take a few minutes.");
-            message.setTextColor(Color.BLACK);
             layout.addView(message);
 
             dataRootMigrationDialog = new AlertDialog.Builder(this)
@@ -436,7 +487,6 @@ public class MainActivity extends SDLActivity{
 
             TextView message = new TextView(this);
             message.setText(text);
-            message.setTextColor(Color.BLACK);
             layout.addView(message);
             setupProgressMessage = message;
 
@@ -594,25 +644,18 @@ public class MainActivity extends SDLActivity{
 
     public void checkAndSetupFiles() {
         File targetRootFolder = getTargetRootFolder();
-        File assetsFolder = new File(targetRootFolder, "assets");
-        // Support both .otr (9.0.x) and .o2r (9.2.x) archive formats
         File sohOtrFile = new File(targetRootFolder, "soh.o2r");
-        File sohOtrFileLegacy = new File(targetRootFolder, "soh.otr");
-        // oot.o2r / oot-mq.o2r also count; soh.o2r is not bundled, game can run with just the ROM archive
-        File ootO2rFile = new File(targetRootFolder, "oot.o2r");
-        File ootMqO2rFile = new File(targetRootFolder, "oot-mq.o2r");
 
-        boolean isMissingAssets = !assetsFolder.exists() || assetsFolder.listFiles() == null || assetsFolder.listFiles().length == 0;
-        boolean isMissingSohOtr = !sohOtrFile.exists() && !sohOtrFileLegacy.exists() && !ootO2rFile.exists() && !ootMqO2rFile.exists();
+        boolean needsSupportFiles = !isSupportFilesMarkerCurrent();
 
         if (!setupInProgress.compareAndSet(false, true)) {
             Log.w("setupFiles", "Setup already in progress; ignoring duplicate request");
             return;
         }
 
-        if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr) {
+        if (!targetRootFolder.exists() || needsSupportFiles) {
             showSetupProgressDialog("Preparing Data Folder",
-                    "Copying required support files. Please keep Ship of Harkinian open; SD cards may take a few minutes.");
+                    "Copying support files. This usually takes a few seconds.");
             backgroundExecutor.execute(() -> {
                 try {
                     setupFilesInBackground(targetRootFolder);
@@ -626,23 +669,21 @@ public class MainActivity extends SDLActivity{
                     setupInProgress.set(false);
                 }
             });
+        } else if (!sohOtrFile.exists()) {
+            // Support files are current; only the bundled soh.o2r needs restoring.
+            backgroundExecutor.execute(() -> {
+                try {
+                    copyBundledSohArchive(sohOtrFile);
+                } catch (IOException e) {
+                    Log.e("setupFiles", "Failed to restore bundled soh.o2r", e);
+                } finally {
+                    setupInProgress.set(false);
+                    setupLatch.countDown();
+                }
+            });
         } else {
-            // No setup needed; but always ensure soh.o2r is present from APK assets
-            if (!sohOtrFile.exists()) {
-                backgroundExecutor.execute(() -> {
-                    try {
-                        copyBundledSohArchive(sohOtrFile);
-                    } catch (IOException e) {
-                        Log.e("setupFiles", "Failed to restore bundled soh.o2r", e);
-                    } finally {
-                        setupInProgress.set(false);
-                        setupLatch.countDown();
-                    }
-                });
-            } else {
-                setupInProgress.set(false);
-                setupLatch.countDown();
-            }
+            setupInProgress.set(false);
+            setupLatch.countDown();
         }
     }
 
@@ -706,27 +747,19 @@ public class MainActivity extends SDLActivity{
             return;
         }
 
-        // Copy assets/ from internal
-        File targetAssetsDir = new File(targetRootFolder, "assets");
+        // Extractor support files go to app-internal storage: copying thousands of small
+        // files to shared storage (/storage/emulated/0) can take many minutes.
         try {
-            if (!targetAssetsDir.exists() && !targetAssetsDir.mkdirs()) {
-                throw new IOException("Failed to create assets folder: " + targetAssetsDir.getAbsolutePath());
-            }
-            AssetCopyUtil.copyAssetsToExternal(this, "assets", targetAssetsDir.getAbsolutePath(),
-                    copied -> updateSetupProgress("Copying required support files (" + copied
-                            + " files copied so far). Please keep Ship of Harkinian open; SD cards may take a few minutes."));
-            runOnUiThread(() -> Toast.makeText(this, "Assets copied", Toast.LENGTH_SHORT).show());
+            refreshSupportFiles();
         } catch (IOException e) {
-            e.printStackTrace();
+            Log.e("setupFiles", "Failed to copy support files", e);
             setupFailed = true;
-            runOnUiThread(() -> Toast.makeText(this, "Error copying assets", Toast.LENGTH_LONG).show());
         }
 
         // Copy soh.o2r from internal assets if bundled (optional)
         try {
-            if (copyBundledSohArchive(new File(targetRootFolder, "soh.o2r"))) {
-                runOnUiThread(() -> Toast.makeText(this, "soh.o2r copied", Toast.LENGTH_SHORT).show());
-            }
+            updateSetupProgress("Copying soh.o2r...");
+            copyBundledSohArchive(new File(targetRootFolder, "soh.o2r"));
         } catch (IOException e) {
             Log.e("setupFiles", "Failed to copy bundled soh.o2r", e);
             setupFailed = true;
@@ -734,16 +767,8 @@ public class MainActivity extends SDLActivity{
 
         if (setupFailed) {
             dismissSetupProgressDialog();
-            showSetupFailure("Required support files could not be copied. Please install a complete APK build.");
-            return;
-        }
-
-        try {
-            writeSupportFilesMarker(targetRootFolder);
-        } catch (IOException e) {
-            Log.e("setupFiles", "Failed to write support files marker", e);
-            dismissSetupProgressDialog();
-            showSetupFailure("Required support files could not be finalized.");
+            showSetupFailure("Required support files could not be copied. Check that the device has free "
+                    + "storage space, then reopen the app.");
             return;
         }
 

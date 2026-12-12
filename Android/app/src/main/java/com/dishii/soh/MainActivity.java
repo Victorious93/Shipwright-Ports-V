@@ -86,6 +86,10 @@ public class MainActivity extends SDLActivity{
     // Extractor support files live in app-internal storage under this folder. Native code reads
     // them from SDL_AndroidGetInternalStoragePath() + "/support" (see OTRGlobals.cpp).
     private static final String SUPPORT_DIR_NAME = "support";
+    // Older builds copied the extractor support files into <data root>/assets.
+    private static final String LEGACY_SUPPORT_ASSETS_DIR = "assets";
+    // Prefix of the native extractor's temporary folders (Extractor::Mkdtemp).
+    private static final String EXTRACTOR_TEMP_PREFIX = "extractor-";
     private AlertDialog dataRootMigrationDialog;
     private AlertDialog setupProgressDialog;
     private volatile TextView setupProgressMessage;
@@ -526,7 +530,23 @@ public class MainActivity extends SDLActivity{
         try {
             Log.i("setupFiles", "Copying existing data from " + sourceRoot.getAbsolutePath() +
                     " to " + targetRoot.getAbsolutePath());
-            AssetCopyUtil.copyDirectoryContentsNoOverwrite(sourceRoot, targetRoot);
+            File[] entries = sourceRoot.listFiles();
+            if (entries == null) {
+                throw new IOException("Failed to list " + sourceRoot.getAbsolutePath());
+            }
+            for (File entry : entries) {
+                // <data root>/assets only held extractor support files from older builds; they
+                // now live in internal storage, and copying ~7,700 files would be very slow.
+                if (entry.getName().equals(LEGACY_SUPPORT_ASSETS_DIR)) {
+                    continue;
+                }
+                File dest = new File(targetRoot, entry.getName());
+                if (entry.isDirectory()) {
+                    AssetCopyUtil.copyDirectoryNoOverwrite(entry, dest);
+                } else {
+                    AssetCopyUtil.copyFileNoOverwrite(entry, dest);
+                }
+            }
             Log.i("setupFiles", "Copied existing data from: " + sourceRoot.getAbsolutePath());
         } catch (IOException e) {
             Log.e("setupFiles", "Failed to copy existing data from: " + sourceRoot.getAbsolutePath(), e);
@@ -669,22 +689,68 @@ public class MainActivity extends SDLActivity{
                     setupInProgress.set(false);
                 }
             });
-        } else if (!sohOtrFile.exists()) {
-            // Support files are current; only the bundled soh.o2r needs restoring.
+        } else {
+            // Support files are current; restore soh.o2r if needed and tidy up leftovers.
             backgroundExecutor.execute(() -> {
                 try {
-                    copyBundledSohArchive(sohOtrFile);
-                } catch (IOException e) {
-                    Log.e("setupFiles", "Failed to restore bundled soh.o2r", e);
+                    deleteStaleExtractorTempFolders();
+                    if (!sohOtrFile.exists()) {
+                        copyBundledSohArchive(sohOtrFile);
+                    }
+                } catch (Throwable t) {
+                    Log.e("setupFiles", "Failed to restore bundled soh.o2r", t);
                 } finally {
                     setupInProgress.set(false);
                     setupLatch.countDown();
+                    startLegacySupportFilesCleanup(targetRootFolder);
                 }
             });
-        } else {
-            setupInProgress.set(false);
-            setupLatch.countDown();
         }
+    }
+
+    /**
+     * Removes temporary folders left in internal storage by a ROM extraction that was
+     * interrupted (app killed or crashed). Must run before native code starts, so it can
+     * never race with an extraction in progress.
+     */
+    private void deleteStaleExtractorTempFolders() {
+        File[] entries = getFilesDir().listFiles();
+        if (entries == null) {
+            return;
+        }
+        for (File entry : entries) {
+            if (entry.isDirectory() && entry.getName().startsWith(EXTRACTOR_TEMP_PREFIX)) {
+                Log.i("setupFiles", "Removing stale extractor temp folder: " + entry.getAbsolutePath());
+                deleteRecursive(entry);
+            }
+        }
+    }
+
+    /**
+     * Deletes the extractor support files that older builds copied into shared storage
+     * (<data root>/assets/extractor). Nothing reads them any more. Deleting thousands of files
+     * from shared storage is slow, so this runs on its own low-priority thread and never
+     * blocks setup or the game. Only the extractor folder is removed; the assets folder itself
+     * is removed only if that leaves it empty.
+     */
+    private void startLegacySupportFilesCleanup(File targetRootFolder) {
+        File legacyAssets = new File(targetRootFolder, LEGACY_SUPPORT_ASSETS_DIR);
+        File legacyExtractor = new File(legacyAssets, "extractor");
+        if (!legacyExtractor.isDirectory()) {
+            return;
+        }
+        Thread cleanup = new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            Log.i("setupFiles", "Removing legacy support files: " + legacyExtractor.getAbsolutePath());
+            deleteRecursive(legacyExtractor);
+            String[] remaining = legacyAssets.list();
+            if (remaining != null && remaining.length == 0) {
+                legacyAssets.delete();
+            }
+            Log.i("setupFiles", "Legacy support files removed");
+        }, "soh-legacy-cleanup");
+        cleanup.setDaemon(true);
+        cleanup.start();
     }
 
     /**
@@ -747,6 +813,8 @@ public class MainActivity extends SDLActivity{
             return;
         }
 
+        deleteStaleExtractorTempFolders();
+
         // Extractor support files go to app-internal storage: copying thousands of small
         // files to shared storage (/storage/emulated/0) can take many minutes.
         try {
@@ -774,6 +842,7 @@ public class MainActivity extends SDLActivity{
 
         dismissSetupProgressDialog();
         setupLatch.countDown();
+        startLegacySupportFilesCleanup(targetRootFolder);
     }
 
     private void migrateLegacyAppDataIfNeeded(File targetRootFolder) {

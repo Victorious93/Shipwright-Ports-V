@@ -1,6 +1,8 @@
 # CLAUDE.md — Shipwright-Ports-V
 
-Shipwright-Ports-V is the Victorious Fleet fork of [linkzenic/Shipwright-Ports](https://github.com/linkzenic/Shipwright-Ports): Linkzenic's Android, iOS and tvOS ports of Harbour Masters' Ship of Harkinian (a PC port of Ocarina of Time). Victorious work so far is on **Android** only.
+Shipwright-Ports-V is the Victorious fork of [linkzenic/Shipwright-Ports](https://github.com/linkzenic/Shipwright-Ports): Linkzenic's Android, iOS and tvOS ports of Harbour Masters' Ship of Harkinian (a PC port of Ocarina of Time). Victorious work so far is on **Android** only.
+
+It belongs to the **Victorious Arcade**, the gaming group (with Dolphin-V, Shipwright-Ports-V, Vita3K-Android-V, VictorLink64, victorops-zombies and BOZ), which is separate from the Victorious Fleet: do not add fleet integration (DroidCommand bridges, fleet signing key, fleet index) here.
 
 ## What the fork changes
 

@@ -93,8 +93,7 @@ static std::atomic<bool> sAndroidFastForwardHeld{ false };
 // Protected by audio.mutex, so the two threads agree on each tick's pace.
 static bool sAndroidFastForwardAudio = false;
 
-extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_setFastForwardHeld(JNIEnv*, jobject,
-                                                                                     jboolean held) {
+extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_setFastForwardHeld(JNIEnv*, jobject, jboolean held) {
     sAndroidFastForwardHeld.store(held == JNI_TRUE, std::memory_order_relaxed);
 }
 

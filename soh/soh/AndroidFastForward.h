@@ -18,8 +18,8 @@ inline std::size_t PrepareAudio(std::int16_t* stereo, std::size_t frames, bool h
     }
     for (std::size_t src = 0; src + 1 < frames; src += 2) {
         for (std::size_t ch = 0; ch < 2; ch++) {
-            stereo[src + ch] = static_cast<std::int16_t>(
-                (static_cast<int>(stereo[2 * src + ch]) + stereo[2 * (src + 1) + ch]) / 2);
+            stereo[src + ch] =
+                static_cast<std::int16_t>((static_cast<int>(stereo[2 * src + ch]) + stereo[2 * (src + 1) + ch]) / 2);
         }
     }
     if ((frames & 1) != 0) {

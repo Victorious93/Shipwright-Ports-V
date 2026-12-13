@@ -58,6 +58,8 @@
 #endif
 
 #ifdef __ANDROID__
+#include "AndroidFastForward.h"
+#include <jni.h>
 #include <SDL2/SDL_system.h>
 #endif
 
@@ -86,6 +88,16 @@
 #include <fast/resource/ResourceType.h>
 
 #ifdef __ANDROID__
+// Set by Android's UI thread; the simulation reads it once per game tick.
+static std::atomic<bool> sAndroidFastForwardHeld{ false };
+// Protected by audio.mutex, so the two threads agree on each tick's pace.
+static bool sAndroidFastForwardAudio = false;
+
+extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_setFastForwardHeld(JNIEnv*, jobject,
+                                                                                     jboolean held) {
+    sAndroidFastForwardHeld.store(held == JNI_TRUE, std::memory_order_relaxed);
+}
+
 extern "C" void Android_SetDataRootPath(const char* path) {
     if (path != nullptr) {
         Ship::Context::SetAndroidDataRootPath(path);
@@ -1160,8 +1172,11 @@ void OTRAudio_Thread() {
                                            num_audio_samples);
         }
 
-        AudioPlayer_Play((u8*)audio_buffer,
-                         num_audio_samples * (sizeof(int16_t) * NUM_AUDIO_CHANNELS * AUDIO_FRAMES_PER_UPDATE));
+        std::size_t outputFrames = num_audio_samples * AUDIO_FRAMES_PER_UPDATE;
+#ifdef __ANDROID__
+        outputFrames = AndroidFastForward::PrepareAudio(audio_buffer, outputFrames, sAndroidFastForwardAudio);
+#endif
+        AudioPlayer_Play((u8*)audio_buffer, outputFrames * sizeof(int16_t) * NUM_AUDIO_CHANNELS);
 
         audio.processing = false;
         audio.cv_from_thread.notify_one();
@@ -1866,8 +1881,17 @@ void RunCommands(Gfx* Commands, const std::vector<std::unordered_map<Mtx*, MtxF>
 
 // C->C++ Bridge
 extern "C" void Graph_ProcessGfxCommands(Gfx* commands) {
+    const bool gfxDebugging = GfxDebuggerIsDebugging();
+    bool fastForward = false;
+#ifdef __ANDROID__
+    fastForward = !gfxDebugging && gPlayState != nullptr && gPlayState->pauseCtx.state == 0 &&
+                  gPlayState->pauseCtx.debugState == 0 && sAndroidFastForwardHeld.load(std::memory_order_relaxed);
+#endif
     {
         std::unique_lock<std::mutex> Lock(audio.mutex);
+#ifdef __ANDROID__
+        sAndroidFastForwardAudio = fastForward;
+#endif
         audio.processing = true;
     }
 
@@ -1876,6 +1900,7 @@ extern "C" void Graph_ProcessGfxCommands(Gfx* commands) {
     int target_fps = OTRGlobals::Instance->GetInterpolationFPS();
     static int last_fps;
     static int last_update_rate;
+    static bool lastFastForward;
     static int time;
     int fps = target_fps;
     int original_fps = 60 / R_UPDATE_RATE;
@@ -1885,38 +1910,45 @@ extern "C" void Graph_ProcessGfxCommands(Gfx* commands) {
         fps = original_fps;
     }
 
-    if (last_fps != fps || last_update_rate != R_UPDATE_RATE) {
+    if (last_fps != fps || last_update_rate != R_UPDATE_RATE || lastFastForward != fastForward) {
         time = 0;
     }
 
-    // time_base = fps * original_fps (one second)
-    int next_original_frame = fps;
-
-    while (time + original_fps <= next_original_frame) {
-        time += original_fps;
-        if (time != next_original_frame) {
-            mtx_replacements.push_back(FrameInterpolation_Interpolate((float)time / next_original_frame));
-        } else {
-            mtx_replacements.emplace_back();
+    if (!fastForward) {
+        // time_base = fps * original_fps (one second)
+        int next_original_frame = fps;
+        while (time + original_fps <= next_original_frame) {
+            time += original_fps;
+            if (time != next_original_frame) {
+                mtx_replacements.push_back(FrameInterpolation_Interpolate((float)time / next_original_frame));
+            } else {
+                mtx_replacements.emplace_back();
+            }
         }
+        time -= fps;
     }
 
-    time -= fps;
-
-    if (wnd != nullptr) {
-        wnd->SetTargetFps(fps);
-    }
-
-    // When the gfx debugger is active, only run with the final mtx
-    if (GfxDebuggerIsDebugging()) {
+    // Graph returns to the real GameState_Update after each graphics submission.
+    // One noninterpolated submission at twice the original tick rate speeds the
+    // simulation itself up, rather than increasing only the number of renders.
+    if (fastForward || gfxDebugging) {
         mtx_replacements.clear();
         mtx_replacements.emplace_back();
+    }
+
+    if (wnd != nullptr) {
+#ifdef __ANDROID__
+        wnd->SetTargetFps(AndroidFastForward::TargetFps(fps, original_fps, fastForward));
+#else
+        wnd->SetTargetFps(fps);
+#endif
     }
 
     RunCommands(commands, mtx_replacements);
 
     last_fps = fps;
     last_update_rate = R_UPDATE_RATE;
+    lastFastForward = fastForward;
 
     {
         std::unique_lock<std::mutex> Lock(audio.mutex);

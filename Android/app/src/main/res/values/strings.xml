@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Ship of Harkinian</string>
+    <string name="fast_forward_hold">Hold to speed up gameplay</string>
+    <string name="fast_forward_symbol" translatable="false">»</string>
 </resources>

@@ -66,6 +66,8 @@ public class MainActivity extends SDLActivity{
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean setupInProgress = new AtomicBoolean(false);
     private volatile boolean mIsAiming = false;
+    private Button fastForwardButton;
+    private int fastForwardPointerId = -1;
     private static final int COPY_BUFFER_SIZE = 65536;
     private static final int RUMBLE_MAX_DURATION_MS = 5000;
     private static String currentDataRootPath = "/storage/emulated/0/SOH";
@@ -1026,6 +1028,7 @@ public class MainActivity extends SDLActivity{
     public native void setCameraTouchActive(boolean active);
     private native void setItemButtonPulse();
     private native void setItemButtonHeld(boolean held);
+    private native void setFastForwardHeld(boolean held);
 
     // Native method for setting joystick axis value
     public native void setAxis(int axis, short value);
@@ -1042,13 +1045,23 @@ public class MainActivity extends SDLActivity{
     @Override
     protected void onPause() {
         cancelTouchStart();
+        releaseFastForward();
         super.onPause();
         setItemButtonHeld(false);
         mIsAiming = false;
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        if (!hasFocus) {
+            releaseFastForward();
+        }
+        super.onWindowFocusChanged(hasFocus);
+    }
+
+    @Override
     protected void onDestroy() {
+        releaseFastForward();
         // If the activity is torn down mid-setup, release the native waiter before
         // SDLActivity.onDestroy() joins that thread, then stop leftover work.
         setupLatch.countDown();
@@ -1108,6 +1121,8 @@ public class MainActivity extends SDLActivity{
         view.setKeepScreenOn(true);
 
         buttonGroup = overlayView.findViewById(R.id.button_group);
+        fastForwardButton = overlayView.findViewById(R.id.buttonFastForward);
+        fastForwardButton.setOnTouchListener(this::onFastForwardTouch);
 
         buttonA = overlayView.findViewById(R.id.buttonA);
         buttonB = overlayView.findViewById(R.id.buttonB);
@@ -1288,6 +1303,47 @@ public class MainActivity extends SDLActivity{
         button.animate().scaleX(scale).scaleY(scale).setDuration(60).start();
     }
 
+    private boolean onFastForwardTouch(View button, MotionEvent event) {
+        int pointerIndex;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (hasWindowFocus() && button.isEnabled()) {
+                    fastForwardPointerId = event.getPointerId(event.getActionIndex());
+                    setFastForwardHeld(true);
+                    setTouchButtonPressed(fastForwardButton, true);
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                pointerIndex = event.findPointerIndex(fastForwardPointerId);
+                if (pointerIndex < 0
+                        || event.getX(pointerIndex) < 0 || event.getX(pointerIndex) >= button.getWidth()
+                        || event.getY(pointerIndex) < 0 || event.getY(pointerIndex) >= button.getHeight()) {
+                    releaseFastForward();
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (event.getPointerId(event.getActionIndex()) == fastForwardPointerId) {
+                    releaseFastForward();
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                releaseFastForward();
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
+
+    private void releaseFastForward() {
+        if (fastForwardPointerId >= 0) {
+            fastForwardPointerId = -1;
+            setFastForwardHeld(false);
+            setTouchButtonPressed(fastForwardButton, false);
+        }
+    }
+
     private void applyTouchControlsVisibility() {
         if (overlayView == null) {
             return;
@@ -1299,6 +1355,11 @@ public class MainActivity extends SDLActivity{
         if (buttonGroup != null) {
             boolean controlsHidden = preferences.getBoolean(PREF_TOUCH_CONTROLS_HIDDEN, false);
             buttonGroup.setVisibility(controlsHidden ? View.INVISIBLE : View.VISIBLE);
+            final boolean canFastForward = !controlsHidden && !touchControlsDisabled && !touchControlsMenuVisible;
+            fastForwardButton.setEnabled(canFastForward);
+            if (!canFastForward) {
+                releaseFastForward();
+            }
             if (controlsHidden || touchControlsDisabled || touchControlsMenuVisible) {
                 cancelTouchStart();
                 if (buttonStart != null && buttonStart.isPressed()) {

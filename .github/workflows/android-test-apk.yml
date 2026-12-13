@@ -2,9 +2,20 @@ name: Android Test APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/android-test-apk.yml'
+      - 'Android/**'
+      - 'patches/libultraship-touch-*.patch'
+      - 'scripts/test-android-touch-start.sh'
+      - 'scripts/tests/touch_start_test.cpp'
+      - 'soh/soh/AndroidFastForward.h'
+      - 'soh/soh/OTRGlobals.cpp'
+      - 'tests/android_fast_forward_test.cpp'
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     container:
       image: djvdw7f2ro/android-builder-soh:v1.0.4
@@ -16,6 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Write local.properties
         run: |
@@ -30,13 +42,20 @@ jobs:
       - name: Test Android touch Start input latch
         run: bash scripts/test-android-touch-start.sh
 
+      - name: Test Android fast-forward pacing and audio
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -I soh/soh tests/android_fast_forward_test.cpp -o /tmp/android_fast_forward_test
+          /tmp/android_fast_forward_test
+
       - name: Generate soh.o2r
         run: |
           cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --target GenerateSohOtr --parallel
           cp soh/soh.o2r Android/app/src/main/assets/soh.o2r
 
+      # PR builds verify the debug package only. Signing and downloads are manual.
       - name: Check signing secrets
+        if: github.event_name == 'workflow_dispatch'
         id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -58,7 +77,7 @@ jobs:
           echo "signing_available=true" >> "${GITHUB_OUTPUT}"
 
       - name: Build signed test APK
-        if: steps.signing.outputs.signing_available == 'true'
+        if: github.event_name == 'workflow_dispatch' && steps.signing.outputs.signing_available == 'true'
         env:
           GIT_TAG: test-${{ github.run_number }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -74,7 +93,7 @@ jobs:
             -PkeyPassword="${ANDROID_KEY_PASSWORD}"
 
       - name: Build debug test APK
-        if: steps.signing.outputs.signing_available != 'true'
+        if: github.event_name == 'pull_request' || steps.signing.outputs.signing_available != 'true'
         env:
           GIT_TAG: test-${{ github.run_number }}
         run: |
@@ -90,11 +109,16 @@ jobs:
             find Android/app/build/outputs -type f || true
             exit 1
           fi
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
+            echo "Android PR test APK built; no artifact uploaded."
+            exit 0
+          fi
           cp "${APK}" "soh-test-${{ github.run_number }}.apk"
           sha256sum "soh-test-${{ github.run_number }}.apk" > "soh-test-${{ github.run_number }}.apk.sha256"
           echo "Using APK: ${APK}"
 
       - name: Upload APK artifact
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: soh-test-apk

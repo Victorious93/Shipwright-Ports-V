@@ -217,6 +217,20 @@
         app:layout_constraintTop_toBottomOf="@id/buttonZR"
         android:textColor="#25FFFFFF"/>
 
+    <Button
+        android:id="@+id/buttonFastForward"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/ic_rectangular_button"
+        android:contentDescription="@string/fast_forward_hold"
+        android:focusable="false"
+        android:text="@string/fast_forward_symbol"
+        android:textColor="#B3FFFFFF"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <!-- Start and Back Buttons -->
     <Button
         android:id="@+id/buttonBack"

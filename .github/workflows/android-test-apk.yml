@@ -27,6 +27,9 @@ jobs:
           apt-get update
           apt-get install -y $(cat .github/workflows/apt-deps.txt)
 
+      - name: Test Android touch Start input latch
+        run: bash scripts/test-android-touch-start.sh
+
       - name: Generate soh.o2r
         run: |
           cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release

@@ -1021,6 +1021,7 @@ public class MainActivity extends SDLActivity{
     public native void detachController();
     // Native method for setting button state
     public native void setButton(int button, boolean value);
+    private native void cancelTouchStart();
     public native void setCameraState(int axis, float value);
     public native void setCameraTouchActive(boolean active);
     private native void setItemButtonPulse();
@@ -1040,6 +1041,7 @@ public class MainActivity extends SDLActivity{
 
     @Override
     protected void onPause() {
+        cancelTouchStart();
         super.onPause();
         setItemButtonHeld(false);
         mIsAiming = false;
@@ -1298,6 +1300,10 @@ public class MainActivity extends SDLActivity{
             boolean controlsHidden = preferences.getBoolean(PREF_TOUCH_CONTROLS_HIDDEN, false);
             buttonGroup.setVisibility(controlsHidden ? View.INVISIBLE : View.VISIBLE);
             if (controlsHidden || touchControlsDisabled || touchControlsMenuVisible) {
+                cancelTouchStart();
+                if (buttonStart != null && buttonStart.isPressed()) {
+                    setTouchButtonPressed(buttonStart, false);
+                }
                 DisableTouchArea();
                 overlayView.setOnTouchListener(null);
             } else {
@@ -1340,7 +1346,11 @@ public class MainActivity extends SDLActivity{
                         setTouchButtonPressed(button, false);
                         return true;
                     case MotionEvent.ACTION_CANCEL:
-                        setButton(buttonNum, false);
+                        if (buttonNum == ControllerButtons.BUTTON_START) {
+                            cancelTouchStart();
+                        } else {
+                            setButton(buttonNum, false);
+                        }
                         if (navDir >= 0) nativeMenuNavKey(navDir, false);
                         setTouchButtonPressed(button, false);
                         return true;

@@ -30,7 +30,7 @@ No game ROMs or extracted game assets are included. You must supply a supported,
 
 Android requires Android 7 or later and compatible OpenGL ES 3.0 hardware. Standard SOH uses the selected `SOH` user-data folder; check Settings > General for the active location.
 
-Use the Android back gesture/button or the mapped controller menu button to open settings. Physical-controller mappings are under Settings > Controls; touch options are under Settings > Touch Controls.
+Use the Android back gesture/button or the mapped controller menu button to open settings. Physical-controller mappings are under Settings > Controls; touch options are under Settings > Touch Controls. Android's on-screen Start keeps a quick tap until the next input update, without changing physical controller settings.
 
 Hold **»** on the Android touch overlay to fast-forward active gameplay and dialogue; let go to return to normal speed. It does not press through dialogue choices for you. Fast-forward targets twice the normal game-tick rate while using non-interpolated frames; achievable speed depends on the phone and display sync. Audio plays at a higher pitch while the button is held. The button does not change your saved speed or graphics settings.
 

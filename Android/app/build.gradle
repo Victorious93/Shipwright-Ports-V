@@ -139,6 +139,13 @@ tasks.register("applyLibultrashipAndroidPatch") {
                         "../patches/libultraship-touch-camera-active.patch"
             }
         }
+        if (!mobileFile.text.contains("sTouchStartLatch")) {
+            exec {
+                workingDir libultrashipDir
+                commandLine "git", "apply", "--ignore-whitespace", "--whitespace=nowarn",
+                        "../patches/libultraship-touch-start.patch"
+            }
+        }
     }
 }
 

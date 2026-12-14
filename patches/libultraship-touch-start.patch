@@ -1,0 +1,149 @@
+diff --git a/include/ship/port/mobile/MobileImpl.h b/include/ship/port/mobile/MobileImpl.h
+index 30697a6..bf9c9d8 100644
+--- a/include/ship/port/mobile/MobileImpl.h
++++ b/include/ship/port/mobile/MobileImpl.h
+@@ -13,6 +13,7 @@ class Mobile {
+     static void SetToggleButtonVisible(bool visible);
+ #ifdef __ANDROID__
+     static bool ConsumeGamepadBackPress();
++    static void SampleTouchStart();
+     static void InjectMenuNavKeys();
+     static bool HasTouchCameraInput();
+     static void HandleTouchCamera(float* camX, float* camY);
+diff --git a/include/ship/port/mobile/TouchStartLatch.h b/include/ship/port/mobile/TouchStartLatch.h
+new file mode 100644
+index 0000000..cedfdc1
+--- /dev/null
++++ b/include/ship/port/mobile/TouchStartLatch.h
+@@ -0,0 +1,48 @@
++#pragma once
++
++#include <mutex>
++
++namespace Ship {
++
++// Android callbacks publish edges; the gamepad poll samples the resulting
++// level. Bound the backlog to one unread press and one necessary release.
++class TouchStartLatch {
++  public:
++    void SetHeld(bool held) {
++        std::lock_guard lock(mMutex);
++        if (held == mHeld) {
++            return;
++        }
++        if (held) {
++            mPendingPress = true;
++        } else if (mSampledDown) {
++            mPendingRelease = true;
++        }
++        mHeld = held;
++    }
++
++    void Cancel() {
++        std::lock_guard lock(mMutex);
++        mHeld = mPendingPress = mPendingRelease = mSampledDown = false;
++    }
++
++    bool Sample() {
++        std::lock_guard lock(mMutex);
++        if (mPendingRelease) {
++            mPendingRelease = mSampledDown = false;
++            return false;
++        }
++        mSampledDown = mHeld || mPendingPress;
++        mPendingPress = false;
++        return mSampledDown;
++    }
++
++  private:
++    std::mutex mMutex;
++    bool mHeld = false;
++    bool mPendingPress = false;
++    bool mPendingRelease = false;
++    bool mSampledDown = false;
++};
++
++} // namespace Ship
+diff --git a/src/libultraship/controller/controldeck/ControlDeck.cpp b/src/libultraship/controller/controldeck/ControlDeck.cpp
+index c7c96f6..db093fc 100644
+--- a/src/libultraship/controller/controldeck/ControlDeck.cpp
++++ b/src/libultraship/controller/controldeck/ControlDeck.cpp
+@@ -5,6 +5,9 @@
+ #include "libultraship/controller/controldevice/controller/mapping/ControllerDefaultMappings.h"
+ #include "ship/utils/StringHelper.h"
+ #include <imgui.h>
++#ifdef __ANDROID__
++#include "ship/port/mobile/MobileImpl.h"
++#endif
+ #include "ship/controller/controldevice/controller/mapping/mouse/WheelHandler.h"
+ 
+ namespace LUS {
+@@ -54,6 +57,11 @@ void ControlDeck::WriteToPad(void* pad) {
+ }
+ 
+ void ControlDeck::WriteToOSContPad(OSContPad* pad) {
++#ifdef __ANDROID__
++    // SDL applies virtual button state at the pump. Hand it one intentional
++    // sample so a quick Android press and release cannot collapse beforehand.
++    Ship::Mobile::SampleTouchStart();
++#endif
+     SDL_PumpEvents();
+     Ship::WheelHandler::GetInstance()->Update();
+ 
+diff --git a/src/ship/port/mobile/MobileImpl.cpp b/src/ship/port/mobile/MobileImpl.cpp
+index 839343b..565c516 100644
+--- a/src/ship/port/mobile/MobileImpl.cpp
++++ b/src/ship/port/mobile/MobileImpl.cpp
+@@ -30,6 +30,8 @@ void Ship::Mobile::ImGuiProcessEvent(bool wantsTextInput) {
+ #include <SDL_gamecontroller.h>
+ #include <jni.h>
+ #include <atomic>
++#include <mutex>
++#include "ship/port/mobile/TouchStartLatch.h"
+ 
+ static bool isUsingTouchscreenControls = false;
+ static std::atomic<bool> sGamepadBackPressed{false};
+@@ -43,8 +45,23 @@ bool Ship::Mobile::ConsumeGamepadBackPress() {
+ }
+ static int virtual_joystick_id = -1;
+ static SDL_Joystick* virtual_joystick = nullptr;
++static Ship::TouchStartLatch sTouchStartLatch;
++static std::mutex sTouchStartDeviceMutex;
++
++void Ship::Mobile::SampleTouchStart() {
++    std::lock_guard lock(sTouchStartDeviceMutex);
++    if (virtual_joystick != nullptr) {
++        SDL_JoystickSetVirtualButton(virtual_joystick, SDL_CONTROLLER_BUTTON_START, sTouchStartLatch.Sample());
++    }
++}
++
++extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_cancelTouchStart(JNIEnv*, jobject) {
++    sTouchStartLatch.Cancel();
++}
+ 
+ extern "C" void JNICALL Java_com_dishii_soh_MainActivity_attachController(JNIEnv* env, jobject obj) {
++    std::lock_guard lock(sTouchStartDeviceMutex);
++    sTouchStartLatch.Cancel();
+     virtual_joystick_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 18, 0);
+     if (virtual_joystick_id == -1) {
+         SDL_Log("Could not create overlay virtual controller");
+@@ -75,6 +92,8 @@ extern "C" void JNICALL Java_com_dishii_soh_MainActivity_attachController(JNIEnv
+ }
+ 
+ extern "C" void JNICALL Java_com_dishii_soh_MainActivity_detachController(JNIEnv* env, jobject obj) {
++    std::lock_guard lock(sTouchStartDeviceMutex);
++    sTouchStartLatch.Cancel();
+     SDL_JoystickClose(virtual_joystick);
+     SDL_JoystickDetachVirtual(virtual_joystick_id);
+     virtual_joystick = nullptr;
+@@ -83,7 +102,9 @@ extern "C" void JNICALL Java_com_dishii_soh_MainActivity_detachController(JNIEnv
+ }
+ 
+ extern "C" void JNICALL Java_com_dishii_soh_MainActivity_setButton(JNIEnv* env, jobject obj, jint button, jboolean value) {
+-    if (button < 0) {
++    if (button == SDL_CONTROLLER_BUTTON_START) {
++        sTouchStartLatch.SetHeld(value == JNI_TRUE);
++    } else if (button < 0) {
+         SDL_JoystickSetVirtualAxis(virtual_joystick, -button, value ? SDL_MAX_SINT16 : -SDL_MAX_SINT16);
+     } else {
+         SDL_JoystickSetVirtualButton(virtual_joystick, button, value);
